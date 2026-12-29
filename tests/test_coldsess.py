@@ -4,10 +4,13 @@
 
 Each test says what breaks for the user if it goes red.
 """
+import array
 import contextlib
 import io
 import json
 import os
+import random
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -553,6 +556,42 @@ class Searching(Base):
         for hit, line in zip(hits, [line for line in output.splitlines() if 'by meaning' in line]):
             self.assertIn('by meaning (cosine %.3f)' % hit['cosine'], line)
         self.assertEqual(output.count('by meaning (cosine '), len(hits))
+
+    def test_numpy_meaning_ranks_like_plain_python(self):
+        """Red = optional numpy is not used or changes ranking, ties or cutoff."""
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest('numpy is optional')
+        rng = random.Random(3)
+        target = array.array('f', [0.25] * 16)
+        with contextlib.closing(sqlite3.connect(':memory:')) as con:
+            con.executescript('CREATE TABLE sess(sid TEXT, mtime REAL);'
+                              'CREATE TABLE chunk(sid TEXT, id INTEGER, vec BLOB);')
+            con.executemany('INSERT INTO sess VALUES (?, ?)', [('a', 0), ('b', 0), ('new', 3)])
+            rows = []
+            for cid in range(1300):
+                v = target if cid % 19 == 0 else array.array('f', [rng.uniform(-1, 1) for _ in target])
+                rows.append(('a' if cid % 2 else 'b', cid, v.tobytes()))
+            rows.extend([('new', 1300, target.tobytes()), ('a', 1301, None)])
+            con.executemany('INSERT INTO chunk VALUES (?, ?, ?)', rows)
+            with mock.patch.object(cs, 'embed', return_value=[target]):
+                with mock.patch.dict(sys.modules, {'numpy': None}):
+                    plain = cs._by_meaning(con, 'query', 1)
+                with mock.patch.object(np, 'einsum', wraps=np.einsum) as mul:
+                    fast = cs._by_meaning(con, 'query', 1)
+                    self.assertGreater(mul.call_count, 1)
+                self.assertEqual(len(plain), 500)
+                self.assertEqual([(sid, cid) for sid, cid, _ in fast],
+                                 [(sid, cid) for sid, cid, _ in plain])
+                for (_, _, a), (_, _, b) in zip(fast, plain):
+                    self.assertAlmostEqual(a, b, places=12)
+                self.assertEqual(cs._by_meaning(con, 'query', -1), [])
+                con.execute('INSERT INTO chunk VALUES (?, ?, ?)', ('a', 1302, b''))
+                for no_numpy in (False, True):
+                    ctx = mock.patch.dict(sys.modules, {'numpy': None}) if no_numpy else contextlib.nullcontext()
+                    with ctx, self.assertRaisesRegex(cs.ColdsessError, 'vector length changed'):
+                        cs._by_meaning(con, 'query', 1)
 
     def test_cosine_is_shown_only_for_semantic_matches(self):
         """Red = a word-only search pretends to have a similarity, or a fused hit loses it."""

@@ -67,7 +67,7 @@ One Mac Studio M4, words only:
 
 - With meaning search on, the list is still filled up to `-n` when enough sessions are indexed, even when nothing fits. Compare the displayed cosine scores to judge the tail. What counts as a strong match depends on your embedding model; there is no fixed cutoff.
 - Every query starts the embedding command again, so it includes loading the model.
-- All vectors are compared one by one in plain Python. This is fine for thousands of rows and slow for hundreds of thousands.
+- Meaning search compares all stored vectors. If numpy is installed, comparisons use batched vector operations. Otherwise they use plain Python, which is fine for thousands of rows but slower for hundreds of thousands. No extra dependency is required.
 - Word search cuts long words to catch other forms. It is crude and does not know grammar.
 
 **Undo.** `forget <session>` removes one session, and the file is compacted so the text is really gone. Delete `~/.coldsess/index.db` to remove the index.

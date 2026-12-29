@@ -3,7 +3,7 @@
 Continue an old Claude Code or Codex session in a fresh one, from a one-page brief instead of the whole history. Find things you discussed months ago, by words or by meaning.
 
 **Who it's for:** people who keep long sessions with coding agents and come back to them days later.
-**What you get:** one Python file, standard library only. It reads the transcripts your agent already saves and never changes them.
+**What you get:** one Python file, no required third-party libraries. It reads the transcripts your agent already saves and never changes them.
 
 ## The problem
 

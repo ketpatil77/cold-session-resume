@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """coldsess.py: continue an old, heavy coding-agent session from a short brief, and search inside old chats.
 
-One file, Python 3.9+ standard library only. Reads Claude Code and Codex transcripts, never changes them.
+One file, Python 3.9+, no required third-party libraries. Reads Claude Code and Codex transcripts, never changes them.
 
   python3 coldsess.py list                     # sessions on this machine: code, age, size, last context
   python3 coldsess.py clean  <session>         # the conversation without tool logs
@@ -738,13 +738,29 @@ def fts_query(text):
 def _by_meaning(con, query, cutoff):
     """[(sid, chunk id, cosine)] closest to the question first. Vectors have length 1."""
     target, scored = embed([query], 'query')[0], []
-    for sid, cid, blob in con.execute('SELECT c.sid, c.id, c.vec FROM chunk c JOIN sess s ON s.sid=c.sid '
-                                      'WHERE c.vec IS NOT NULL AND s.mtime<=?', (cutoff,)):
-        vec = array.array('f')
-        vec.frombytes(blob)
-        if len(vec) != len(target):
-            raise ColdsessError('vector length changed, delete index.db and index again')
-        scored.append((sum(map(float.__mul__, vec, target)), sid, cid))
+    rows = con.execute('SELECT c.sid, c.id, c.vec FROM chunk c JOIN sess s ON s.sid=c.sid '
+                       'WHERE c.vec IS NOT NULL AND s.mtime<=?', (cutoff,))
+    try:
+        import numpy as np
+    except ImportError:                                     # no required third-party library
+        np = None
+    if np is None:
+        for sid, cid, blob in rows:
+            vec = array.array('f')
+            vec.frombytes(blob)
+            if len(vec) != len(target):
+                raise ColdsessError('vector length changed, delete index.db and index again')
+            scored.append((sum(map(float.__mul__, vec, target)), sid, cid))
+    else:
+        query_vector = np.asarray(target, dtype=np.float64)
+        nbytes = len(target) * target.itemsize
+        while batch := rows.fetchmany(1024):                # bound temporary matrix memory
+            if any(len(blob) != nbytes for _, _, blob in batch):
+                raise ColdsessError('vector length changed, delete index.db and index again')
+            matrix = np.frombuffer(b''.join(blob for _, _, blob in batch), dtype=np.float32).reshape(len(batch), -1)
+            # Use double precision like the Python products, not float32 accumulation.
+            scores = np.einsum('ij,j->i', matrix, query_vector, dtype=np.float64)
+            scored.extend((float(score), sid, cid) for score, (sid, cid, _) in zip(scores, batch))
     scored.sort(reverse=True)
     return [(sid, cid, score) for score, sid, cid in scored[:500]]
 
